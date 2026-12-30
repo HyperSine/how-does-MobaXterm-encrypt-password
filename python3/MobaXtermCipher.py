@@ -149,10 +149,23 @@ class MobaXtermCryptoSafe:
     def EncryptCredential(self, Plaintext: bytes) -> str:
         return self.EncryptPassword(Plaintext)
 
-    def DecryptPassword(self, Ciphertext: str) -> bytes:
-        iv = AES.new(key = self._Key, mode = AES.MODE_ECB).encrypt(b'\x00' * AES.block_size)
+    def DecryptPassword(self, Ciphertext: str, *_args, **_kwargs) -> bytes:
+        # MobaXterm >= 25.0 (CVE-2025-0714 fix): a random per-password IV is
+        # embedded after a literal "_@" marker, using the custom base64
+        # alphabet '@' -> '+', '_' -> '/'. The 16 raw IV bytes are the ASCII
+        # characters right after the marker; after base64-decoding the whole
+        # string, the first 15 decoded bytes are discarded and the rest is
+        # the AES-256-CFB8 ciphertext.
+        if Ciphertext.startswith('_@'):
+            iv = Ciphertext[2:18].encode('latin1')
+            raw = base64.b64decode(Ciphertext, altchars = b'@_')
+            ct = raw[15:]
+        else:
+            # Pre-25.0 format: fixed, derivable IV.
+            iv = AES.new(key = self._Key, mode = AES.MODE_ECB).encrypt(b'\x00' * AES.block_size)
+            ct = base64.b64decode(Ciphertext)
         cipher = AES.new(key = self._Key, iv = iv, mode = AES.MODE_CFB, segment_size = 8)
-        return cipher.decrypt(base64.b64decode(Ciphertext))
+        return cipher.decrypt(ct)
     
     def DecryptCredential(self, Ciphertext: str) -> bytes:
         return self.DecryptPassword(Ciphertext)
